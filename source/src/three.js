@@ -1,3 +1,5 @@
+import {makeRaceModels} from 'boat/race-models.js';
+import {hullSections} from 'boat/course.js';
 import {coastalTextures,contactTrack} from 'boat/coast.js';
 import {oceanCode} from 'boat/wave-clock.js';
 import {addReef} from 'boat/rock-mesh.js';
@@ -31,7 +33,7 @@ function disc(parent,x,y,z,rx,rz,color,opacity){
 }
 function makeBoat(scene,boatData){
   const body=new T.Group();scene.add(body);
-  const xs=[-37,-26,-8,8,23,36,45], ws=[12.4,15,16.1,15.6,12.9,7.3,.05];
+  const xs=hullSections.map(([x])=>x),ws=hullSections.map(([,w])=>w);
   const lower=[],upper=[];
   for(let i=1;i<xs.length;i++)for(const sign of [-1,1]){
     function pt(k,tier){return [xs[k],[-3.8,.3,3.3,5.4][tier]+(k===6?1.6:0),sign*ws[k]*[.15,.79,.99,1][tier]];}
@@ -81,7 +83,7 @@ const skyF=`precision highp float;uniform vec2 res;
  c=mix(c,vec3(1.,.93,.67),1.-smoothstep(18.7,19.7,d)); gl_FragColor=vec4(c,1.);}`;
 
 
-export async function create(canvas,route,pose){
+export async function create(canvas,route,pose,course){
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,preserveDrawingBuffer:true});
   renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
     throw new Error([gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment)].filter(Boolean).join('\n'));
@@ -98,6 +100,7 @@ export async function create(canvas,route,pose){
   const sea=await makeWater(scene,fieldCode,waterImages,canvas.width,canvas.height);
   await addReef(scene);const spray=volumeSpray(scene);
   const terrain=addHeadlands(scene);
+  const updateRaceModels=makeRaceModels(scene,course);
   const harbor=harborModels(scene),furniture=courseFurniture(scene);
   const boatData=await(await window.localFetch('./boat.json')).json(),body=makeBoat(scene,boatData),buoy=makeBuoy(scene);
   buoy.position.copy(world(467,236));
@@ -115,7 +118,7 @@ export async function create(canvas,route,pose){
     const orbit=.085*Math.sin(f*TAU/576-.6);
     cam.position.set(aim.x+54+435*orbit,aim.y+275,aim.z+488);
     cam.lookAt(aim);cam.updateMatrixWorld();
-    sea.update(f,p,pose,t);harbor.update(t);furniture.update(t);
+    sea.update(f,p,pose,t);updateRaceModels(t);harbor.update(t);furniture.update(t);
     const [heave,pitch,roll]=boatOnSwells(p,t);
     body.position.copy(world(p[0],p[1],1.18+heave));
     body.rotation.set(p[3]-Math.max(-.26,Math.min(.26,roll)),-p[2],.023+Math.max(-.24,Math.min(.24,pitch)),'YXZ');

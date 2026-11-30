@@ -1,3 +1,4 @@
+import {createCourse} from 'boat/course.js';
 import {create} from 'boat/three.js';
 import {treasure as createChest} from 'boat/regular.js';
 import {treasure as createFinalChest} from 'boat/vault.js';
@@ -15,15 +16,14 @@ async function loadImage(path) {
   return image;
 }
 async function start() {
-  const [route, motion, portrait, track] = await Promise.all([
-    readJSON('route.json'), readJSON('motion.json'), loadImage('sculpt.png'), readJSON('track/frames.json')
+  const [route, motion, portrait] = await Promise.all([
+    readJSON('route.json'), readJSON('motion.json'), loadImage('sculpt.png')
   ]);
   const pose = f => route.poses[route.history + ((f % route.count) + route.count) % route.count];
-  const [sea, sheets] = await Promise.all([
-    create(byId('sea'), route, pose),
-    Promise.all(Array.from({length:track.pages}, (_, i) => loadImage('track/' + i + '.png')))
-  ]);
-  const marks = byId('marks').getContext('2d');
+  const course=createCourse(route,motion.events);
+  const sea=await create(byId('sea'),route,pose,course);
+  const sample=n=>pose(Math.round(n*route.count/motion.frames.length));
+  let demoFrame=-1;
   const regular = createChest();
   const final = createFinalChest(portrait);
   const audio = byId('audio');
@@ -48,23 +48,29 @@ async function start() {
     if (current === n && !force) return;
     lastDraw=performance.now();
     current = n;
+    if(!window.helm.manual){
+      if(n<demoFrame || demoFrame<0){course.reset();demoFrame=-1;}
+      while(demoFrame<n){
+        demoFrame++;
+        course.advance(sample(demoFrame),demoFrame/fps);
+      }
+    }else demoFrame=-1;
     sea.draw(Math.round(n * route.count / frameCount) % route.count);
-    marks.clearRect(0,0,960,540);
-    const tile = track.frames[n];
-    if (tile) {
-      const [sheet,x,y,w,h,left,top] = tile;
-      marks.drawImage(sheets[sheet],x,y,w,h,left,top,w,h);
-    }
-    const event = motion.events.filter(e => n >= e.n-14 && n < e.n+(e.v===500 ? 54 : 42)).at(-1);
-    if (event && window.helm.allowReward(event,n)) {
-      const k = n-event.n;
-      showPrize(event.v === 500 ? final(k > 20 ? Math.max(20,k-12) : k) : regular(motion.frames[n],event,k/fps));
-    } else showPrize(null);
+    const event=motion.events[course.last];
+    if(event){
+      const elapsed=(course.now-course.hits[course.last])*fps;
+      const k=event.v===500 && window.helm.manual ? Math.min(27,elapsed) : elapsed;
+      if(event.v===500 && k<54){
+        showPrize(final(k>20?Math.max(20,k-12):k));
+      }else if(event.v!==500 && k<42){
+        showPrize(regular(motion.frames[n],event,k/fps));
+      }else showPrize(null);
+    }else showPrize(null);
     byId('seek').value = n;
     byId('time').textContent = (n/fps).toFixed(1) + ' / 10s';
   }
-  function seek(n) {
-    draw(n);
+  function seek(n,force=false) {
+    draw(n,force);
     origin = performance.now() - current*1000/fps;
     if (audible) audio.currentTime = current/fps;
   }
@@ -105,7 +111,7 @@ async function start() {
   window.preview = {seek,setPlaying,get frame(){return current;},device:sea.device};
   origin = performance.now();
   requestAnimationFrame(tick);
-  window.helm.start(window.preview,motion);
+  window.helm.start(window.preview,course,sample);
 }
 start().catch(error => {
   console.error(error);
